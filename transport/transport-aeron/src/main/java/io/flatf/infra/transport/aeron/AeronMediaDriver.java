@@ -3,7 +3,6 @@ package io.flatf.infra.transport.aeron;
 import io.aeron.archive.Archive;
 import io.aeron.archive.ArchiveThreadingMode;
 import io.aeron.archive.ArchivingMediaDriver;
-import io.aeron.archive.client.AeronArchive;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import org.agrona.CloseHelper;
@@ -42,11 +41,6 @@ public final class AeronMediaDriver implements AutoCloseable {
      * Archive 的本机控制通道, {@link AeronArchiveClient} 用同一个
      */
     public static final String ARCHIVE_CONTROL_CHANNEL = "aeron:ipc";
-
-    /**
-     * Archive 要求配置复制通道; 本封装不做跨 Archive 复制, 绑定本机回环的随机端口
-     */
-    private static final String ARCHIVE_REPLICATION_CHANNEL = "aeron:udp?endpoint=localhost:0";
 
     public enum IdleMode {
 
@@ -143,21 +137,11 @@ public final class AeronMediaDriver implements AutoCloseable {
         if (options.archiveDirectory() == null) {
             launched = new AeronMediaDriver(options, MediaDriver.launch(driverContext), null);
         } else {
-            Archive.Context archiveContext = new Archive.Context()
-                .aeronDirectoryName(driverContext.aeronDirectoryName())
-                .archiveDir(options.archiveDirectory().toAbsolutePath().toFile())
-                .deleteArchiveOnStart(false)
-                .archiveId(options.archiveId())
-                .controlChannelEnabled(false)
-                .localControlChannel(ARCHIVE_CONTROL_CHANNEL)
-                .replicationChannel(ARCHIVE_REPLICATION_CHANNEL)
-                // 关闭网络控制通道时, Archive 内部客户端 (复制用) 的响应通道也须给出
-                .archiveClientContext(new AeronArchive.Context()
-                    .controlResponseChannel(ARCHIVE_CONTROL_CHANNEL))
-                .recordingEventsEnabled(false)
-                .threadingMode(options.threadingMode() == ThreadingMode.DEDICATED
-                    ? ArchiveThreadingMode.DEDICATED : ArchiveThreadingMode.SHARED)
-                .idleStrategySupplier(idle);
+            // 2026-11-30 第 3 步: Archive 设置移到 AeronArchiveHost.context, 与独立 Archive 共用, 取值不变
+            Archive.Context archiveContext = AeronArchiveHost.context(driverContext.aeronDirectoryName(),
+                options.archiveDirectory(), options.archiveId(),
+                options.threadingMode() == ThreadingMode.DEDICATED
+                    ? ArchiveThreadingMode.DEDICATED : ArchiveThreadingMode.SHARED, idle);
             ArchivingMediaDriver archiving = ArchivingMediaDriver.launch(driverContext, archiveContext);
             launched = new AeronMediaDriver(options, archiving.mediaDriver(), archiving);
         }

@@ -16,6 +16,8 @@ import org.slf4j.Logger;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -41,9 +43,10 @@ public final class AeronArchiveClient implements AutoCloseable {
      * 一段录制
      *
      * @param stopPosition 录制仍在进行时为 {@link AeronArchive#NULL_POSITION}
+     * @param startTimestamp 开始时间 (epoch 毫秒)
      */
     public record Recording(long recordingId, long startPosition, long stopPosition, int sessionId, int streamId,
-                            String channel) {
+                            String channel, long startTimestamp) {
     }
 
     private final Aeron aeron;
@@ -122,15 +125,40 @@ public final class AeronArchiveClient implements AutoCloseable {
      */
     @Nullable
     public Recording findLastRecording(@Nonnull AeronChannel channel, int streamId) {
+        // 2026-11-30 第 3 步: 改为取 listRecordings 的最后一段, 原实现 (只保留最后一条) 按规矩注释保留:
+        // nonNull(channel, "channel");
+        // Recording[] last = new Recording[1];
+        // archive.listRecordingsForUri(0, Integer.MAX_VALUE, channel.uri(), streamId,
+        //     (controlSessionId, correlationId, recordingId, startTimestamp, stopTimestamp, startPosition,
+        //      stopPosition, initialTermId, segmentFileLength, termBufferLength, mtuLength, sessionId, recStreamId,
+        //      strippedChannel, originalChannel, sourceIdentity) ->
+        //         last[0] = new Recording(recordingId, startPosition, stopPosition, sessionId, recStreamId,
+        //             originalChannel));
+        // return last[0];
+        List<Recording> recordings = listRecordings(channel, streamId);
+        return recordings.isEmpty() ? null : recordings.getLast();
+    }
+
+    /**
+     * @return 该通道与流的全部录制, 按 recordingId 升序; 每个发布 session 一段
+     */
+    public List<Recording> listRecordings(@Nonnull AeronChannel channel, int streamId) {
         nonNull(channel, "channel");
-        Recording[] last = new Recording[1];
+        List<Recording> recordings = new ArrayList<>();
         archive.listRecordingsForUri(0, Integer.MAX_VALUE, channel.uri(), streamId,
             (controlSessionId, correlationId, recordingId, startTimestamp, stopTimestamp, startPosition,
              stopPosition, initialTermId, segmentFileLength, termBufferLength, mtuLength, sessionId, recStreamId,
              strippedChannel, originalChannel, sourceIdentity) ->
-                last[0] = new Recording(recordingId, startPosition, stopPosition, sessionId, recStreamId,
-                    originalChannel));
-        return last[0];
+                recordings.add(new Recording(recordingId, startPosition, stopPosition, sessionId, recStreamId,
+                    originalChannel, startTimestamp)));
+        return recordings;
+    }
+
+    /**
+     * @return 录制的结束位置, 仍在录制时为 {@link AeronArchive#NULL_POSITION}
+     */
+    public long stopPosition(long recordingId) {
+        return archive.getStopPosition(recordingId);
     }
 
     /**
