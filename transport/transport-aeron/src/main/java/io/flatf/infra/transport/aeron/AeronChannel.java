@@ -49,6 +49,56 @@ public final class AeronChannel {
         return new AeronChannel(Protocol.UDP, "aeron:udp?endpoint=" + host + ":" + port);
     }
 
+    /**
+     * 跨主机 UDP 多目的地 (MDC) 发布方, 动态控制模式: 发布方持有控制端点, 订阅方主动加入.
+     *
+     * @return {@code aeron:udp?control=host:port|control-mode=dynamic}
+     */
+    public static AeronChannel udpMdcPublication(@Nonnull String controlHost, int controlPort) {
+        nonEmpty(controlHost, "controlHost");
+        validatePort(controlPort);
+        return new AeronChannel(Protocol.UDP,
+            "aeron:udp?control=" + controlHost + ":" + controlPort + "|control-mode=dynamic");
+    }
+
+    /**
+     * 加入 {@link #udpMdcPublication} 的订阅方.
+     *
+     * @param localPort 本地接收端口, 0 表示由系统分配
+     * @return {@code aeron:udp?endpoint=localHost:localPort|control=controlHost:controlPort|control-mode=dynamic}
+     */
+    public static AeronChannel udpMdcSubscription(@Nonnull String localHost, int localPort,
+                                                  @Nonnull String controlHost, int controlPort) {
+        nonEmpty(localHost, "localHost");
+        nonEmpty(controlHost, "controlHost");
+        if (localPort < 0 || localPort > 65_535)
+            throw new IllegalArgumentException("localPort must be between 0 and 65535");
+        validatePort(controlPort);
+        return new AeronChannel(Protocol.UDP, "aeron:udp?endpoint=" + localHost + ":" + localPort
+                                              + "|control=" + controlHost + ":" + controlPort
+                                              + "|control-mode=dynamic");
+    }
+
+    /**
+     * 追加一个 URI 参数, 例如 {@code term-length}、{@code linger}.
+     *
+     * @return 新的通道, 原对象不变
+     */
+    public AeronChannel with(@Nonnull String key, @Nonnull String value) {
+        nonEmpty(key, "key");
+        nonEmpty(value, "value");
+        return new AeronChannel(protocol, uri + (uri.indexOf('?') < 0 ? "?" : "|") + key + "=" + value);
+    }
+
+    /**
+     * 同一通道的 spy 订阅: 在发布方本机直接读发布缓冲, 不参与发布方的流控, 慢的 spy 不拖住其他订阅方.
+     *
+     * @return {@code aeron-spy:} + 本通道 URI
+     */
+    public AeronChannel spy() {
+        return new AeronChannel(protocol, "aeron-spy:" + uri);
+    }
+
     public Protocol protocol() {
         return protocol;
     }
@@ -63,6 +113,12 @@ public final class AeronChannel {
     @Override
     public String toString() {
         return uri;
+    }
+
+    private static void validatePort(int port) {
+        if (port <= 0 || port > 65_535) {
+            throw new IllegalArgumentException("port must be between 1 and 65535");
+        }
     }
 
 }

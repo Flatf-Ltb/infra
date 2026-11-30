@@ -91,6 +91,43 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
         throw new PublishFailedException(buildOfferFailureMessage(result, streamId, bytes.length, cfg.getPublishRetryCount()));
     }
 
+    /**
+     * 与 {@link #publish(Object)} 相同的有限重试 (只重试 {@code BACK_PRESSURED} / {@code ADMIN_ACTION} /
+     * {@code NOT_CONNECTED}, 次数取 {@code publishRetryCount}), 但不抛异常, 如实返回最后一次的结果, 由调用方决定丢弃、
+     * 计数还是本地拒绝。绝不在失败时报告 {@link AeronOfferStatus#OK}。
+     */
+    public AeronOfferStatus tryPublish(@Nonnull T msg) {
+        if (!isRunning.get())
+            return AeronOfferStatus.CLOSED;
+        byte[] bytes = serializer.serialize(msg);
+        if (bytes == null || bytes.length == 0)
+            return AeronOfferStatus.EMPTY_MESSAGE;
+        writeBuffer.checkLimit(bytes.length);
+        writeBuffer.putBytes(0, bytes);
+        long result = Publication.CLOSED;
+        for (int attempt = 1; attempt <= cfg.getPublishRetryCount(); attempt++) {
+            result = publication.offer(writeBuffer, 0, bytes.length);
+            if (result >= 0 || !isRetryable(result))
+                break;
+            Thread.onSpinWait();
+        }
+        return AeronOfferStatus.of(result);
+    }
+
+    /**
+     * 本发布的 sessionId, 用于在 Archive 中找到它的录制
+     */
+    public int sessionId() {
+        return publication.sessionId();
+    }
+
+    /**
+     * 已发布到的流位置 (字节)
+     */
+    public long position() {
+        return publication.position();
+    }
+
     static boolean isRetryable(long result) {
         return result == Publication.BACK_PRESSURED
             || result == Publication.ADMIN_ACTION

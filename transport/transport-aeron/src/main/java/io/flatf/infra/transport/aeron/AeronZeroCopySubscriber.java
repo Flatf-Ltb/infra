@@ -43,7 +43,7 @@ public final class AeronZeroCopySubscriber extends AeronComponent implements Sub
         this.subscriptions = new Subscription[streamIds.length];
         this.messageViews = new AeronMessageView[streamIds.length];
         for (int i = 0; i < streamIds.length; i++) {
-            subscriptions[i] = aeron.addSubscription(cfg.getChannel().uri(), streamIds[i]);
+            subscriptions[i] = cfg.addSubscription(aeron, streamIds[i]);
             messageViews[i] = new AeronMessageView();
         }
         this.name = "AZSub$" + cfg.getChannel() + Arrays.toString(streamIds);

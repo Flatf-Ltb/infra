@@ -41,7 +41,7 @@ public final class AeronSubscriber extends AeronComponent implements Subscriber 
         this.idleStrategy = cfg.newSubscriberIdleStrategy();
         this.subscriptions = new Subscription[streamIds.length];
         for (int i = 0; i < streamIds.length; i++) {
-            subscriptions[i] = aeron.addSubscription(cfg.getChannel().uri(), streamIds[i]);
+            subscriptions[i] = cfg.addSubscription(aeron, streamIds[i]);
         }
         this.name = "ASub$" + cfg.getChannel() + Arrays.toString(streamIds);
         newStartTime();

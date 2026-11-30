@@ -1,6 +1,7 @@
 package io.flatf.infra.transport.aeron;
 
 import io.aeron.Aeron;
+import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
 import io.flatf.infra.serialization.specific.BytesSerializer;
 import io.flatf.infra.transport.TransportConfig;
@@ -11,6 +12,7 @@ import org.agrona.concurrent.IdleStrategy;
 import org.slf4j.Logger;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
@@ -43,7 +45,9 @@ public final class AeronConfig implements TransportConfig {
             true,
             DEFAULT_FRAGMENT_LIMIT,
             DEFAULT_PUBLISH_RETRY_COUNT,
-            defaultIdleStrategyFactory()
+            defaultIdleStrategyFactory(),
+            null,
+            null
         );
     }
 
@@ -60,7 +64,27 @@ public final class AeronConfig implements TransportConfig {
             false,
             DEFAULT_FRAGMENT_LIMIT,
             DEFAULT_PUBLISH_RETRY_COUNT,
-            defaultIdleStrategyFactory()
+            defaultIdleStrategyFactory(),
+            null,
+            null
+        );
+    }
+
+    /**
+     * 任意通道, 连接外部驱动: 默认目录, 或 {@link #withAeronDirectory} 指定的独立驱动目录 ({@link AeronMediaDriver}).
+     */
+    public static AeronConfig create(@Nonnull AeronChannel channel, int streamId) {
+        nonNull(channel, "channel");
+        validateStreamId(streamId);
+        return new AeronConfig(
+            channel,
+            streamId,
+            false,
+            DEFAULT_FRAGMENT_LIMIT,
+            DEFAULT_PUBLISH_RETRY_COUNT,
+            defaultIdleStrategyFactory(),
+            null,
+            null
         );
     }
 
@@ -70,19 +94,27 @@ public final class AeronConfig implements TransportConfig {
     private final int fragmentLimit;
     private final int publishRetryCount;
     private final Supplier<IdleStrategy> subscriberIdleStrategyFactory;
+    @Nullable
+    private final String aeronDirectory;
+    @Nullable
+    private final AeronImageListener imageListener;
 
     private AeronConfig(AeronChannel channel,
                         int streamId,
                         boolean embeddedDriver,
                         int fragmentLimit,
                         int publishRetryCount,
-                        Supplier<IdleStrategy> subscriberIdleStrategyFactory) {
+                        Supplier<IdleStrategy> subscriberIdleStrategyFactory,
+                        @Nullable String aeronDirectory,
+                        @Nullable AeronImageListener imageListener) {
         this.channel = channel;
         this.streamId = streamId;
         this.embeddedDriver = embeddedDriver;
         this.fragmentLimit = fragmentLimit;
         this.publishRetryCount = publishRetryCount;
         this.subscriberIdleStrategyFactory = subscriberIdleStrategyFactory;
+        this.aeronDirectory = aeronDirectory;
+        this.imageListener = imageListener;
     }
 
     AeronChannel getChannel() {
@@ -113,7 +145,9 @@ public final class AeronConfig implements TransportConfig {
             embeddedDriver,
             fragmentLimit,
             publishRetryCount,
-            subscriberIdleStrategyFactory
+            subscriberIdleStrategyFactory,
+            aeronDirectory,
+            imageListener
         );
     }
 
@@ -125,7 +159,9 @@ public final class AeronConfig implements TransportConfig {
             embeddedDriver,
             fragmentLimit,
             publishRetryCount,
-            subscriberIdleStrategyFactory
+            subscriberIdleStrategyFactory,
+            aeronDirectory,
+            imageListener
         );
     }
 
@@ -137,12 +173,63 @@ public final class AeronConfig implements TransportConfig {
             embeddedDriver,
             fragmentLimit,
             publishRetryCount,
-            idleStrategyFactory
+            idleStrategyFactory,
+            aeronDirectory,
+            imageListener
         );
+    }
+
+    /**
+     * 连接该目录上的独立驱动, 不再使用嵌入式驱动 ({@link #ipc(int)} 的默认行为).
+     */
+    public AeronConfig withAeronDirectory(@Nonnull String aeronDirectory) {
+        nonEmpty(aeronDirectory, "aeronDirectory");
+        return new AeronConfig(
+            channel,
+            streamId,
+            false,
+            fragmentLimit,
+            publishRetryCount,
+            subscriberIdleStrategyFactory,
+            aeronDirectory,
+            imageListener
+        );
+    }
+
+    /**
+     * 订阅方的连接回调, 由此配置创建的订阅都会注册.
+     */
+    public AeronConfig withImageListener(@Nonnull AeronImageListener imageListener) {
+        nonNull(imageListener, "imageListener");
+        return new AeronConfig(
+            channel,
+            streamId,
+            embeddedDriver,
+            fragmentLimit,
+            publishRetryCount,
+            subscriberIdleStrategyFactory,
+            aeronDirectory,
+            imageListener
+        );
+    }
+
+    /**
+     * 按配置添加订阅; 有 {@link AeronImageListener} 时注册镜像出现 / 消失回调.
+     */
+    Subscription addSubscription(Aeron aeron, int streamId) {
+        if (imageListener == null)
+            return aeron.addSubscription(channel.uri(), streamId);
+        AeronImageListener listener = imageListener;
+        return aeron.addSubscription(channel.uri(), streamId,
+            image -> listener.onImageAvailable(streamId, image.sessionId(), image.sourceIdentity()),
+            image -> listener.onImageUnavailable(streamId, image.sessionId(), image.sourceIdentity()));
     }
 
     Aeron newAeron() {
         Aeron.Context context = new Aeron.Context();
+        if (aeronDirectory != null) {
+            context.aeronDirectoryName(aeronDirectory);
+        }
         if (embeddedDriver) {
             MediaDriver driver = acquireSharedDriver();
             context.aeronDirectoryName(driver.aeronDirectoryName());
@@ -187,6 +274,7 @@ public final class AeronConfig implements TransportConfig {
         return "AeronCfg{channel=" + channel.uri()
             + ", streamId=" + streamId
             + ", embedded=" + embeddedDriver
+            + ", aeronDirectory=" + aeronDirectory
             + ", fragmentLimit=" + fragmentLimit
             + ", publishRetryCount=" + publishRetryCount + "}";
     }
