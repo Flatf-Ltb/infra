@@ -7,6 +7,7 @@ import io.flatf.infra.serialization.specific.BytesSerializer;
 import io.flatf.infra.transport.TransportConfig;
 import io.flatf.infra.transport.api.IndexedMessageConsumer;
 import org.agrona.CloseHelper;
+import org.agrona.ErrorHandler;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.IdleStrategy;
 import org.slf4j.Logger;
@@ -47,7 +48,8 @@ public final class AeronConfig implements TransportConfig {
             DEFAULT_PUBLISH_RETRY_COUNT,
             defaultIdleStrategyFactory(),
             null,
-            null
+            null,
+            0L
         );
     }
 
@@ -66,7 +68,8 @@ public final class AeronConfig implements TransportConfig {
             DEFAULT_PUBLISH_RETRY_COUNT,
             defaultIdleStrategyFactory(),
             null,
-            null
+            null,
+            0L
         );
     }
 
@@ -84,7 +87,8 @@ public final class AeronConfig implements TransportConfig {
             DEFAULT_PUBLISH_RETRY_COUNT,
             defaultIdleStrategyFactory(),
             null,
-            null
+            null,
+            0L
         );
     }
 
@@ -98,6 +102,10 @@ public final class AeronConfig implements TransportConfig {
     private final String aeronDirectory;
     @Nullable
     private final AeronImageListener imageListener;
+    /**
+     * 客户端判定驱动消失的超时 (毫秒); 0 表示 Aeron 默认 (10 秒)
+     */
+    private final long driverTimeoutMs;
 
     private AeronConfig(AeronChannel channel,
                         int streamId,
@@ -106,7 +114,8 @@ public final class AeronConfig implements TransportConfig {
                         int publishRetryCount,
                         Supplier<IdleStrategy> subscriberIdleStrategyFactory,
                         @Nullable String aeronDirectory,
-                        @Nullable AeronImageListener imageListener) {
+                        @Nullable AeronImageListener imageListener,
+                        long driverTimeoutMs) {
         this.channel = channel;
         this.streamId = streamId;
         this.embeddedDriver = embeddedDriver;
@@ -115,6 +124,7 @@ public final class AeronConfig implements TransportConfig {
         this.subscriberIdleStrategyFactory = subscriberIdleStrategyFactory;
         this.aeronDirectory = aeronDirectory;
         this.imageListener = imageListener;
+        this.driverTimeoutMs = driverTimeoutMs;
     }
 
     AeronChannel getChannel() {
@@ -133,6 +143,18 @@ public final class AeronConfig implements TransportConfig {
         return publishRetryCount;
     }
 
+    boolean isEmbeddedDriver() {
+        return embeddedDriver;
+    }
+
+    /**
+     * 独立驱动的目录; 嵌入式驱动或默认目录时为 null
+     */
+    @Nullable
+    String getAeronDirectory() {
+        return aeronDirectory;
+    }
+
     IdleStrategy newSubscriberIdleStrategy() {
         return subscriberIdleStrategyFactory.get();
     }
@@ -147,7 +169,8 @@ public final class AeronConfig implements TransportConfig {
             publishRetryCount,
             subscriberIdleStrategyFactory,
             aeronDirectory,
-            imageListener
+            imageListener,
+            driverTimeoutMs
         );
     }
 
@@ -161,7 +184,8 @@ public final class AeronConfig implements TransportConfig {
             publishRetryCount,
             subscriberIdleStrategyFactory,
             aeronDirectory,
-            imageListener
+            imageListener,
+            driverTimeoutMs
         );
     }
 
@@ -175,7 +199,8 @@ public final class AeronConfig implements TransportConfig {
             publishRetryCount,
             idleStrategyFactory,
             aeronDirectory,
-            imageListener
+            imageListener,
+            driverTimeoutMs
         );
     }
 
@@ -192,7 +217,27 @@ public final class AeronConfig implements TransportConfig {
             publishRetryCount,
             subscriberIdleStrategyFactory,
             aeronDirectory,
-            imageListener
+            imageListener,
+            driverTimeoutMs
+        );
+    }
+
+    /**
+     * 客户端多久收不到驱动心跳即判定驱动消失 (Aeron 默认 10 秒); 判定后客户端自行关闭, 由 {@link AeronComponent#reconnectIfLost()}
+     * 在驱动恢复后重建. 只在需要更快发现 (如测试) 时调整.
+     */
+    public AeronConfig withDriverTimeoutMs(long driverTimeoutMs) {
+        if (driverTimeoutMs <= 0) throw new IllegalArgumentException("driverTimeoutMs must be positive");
+        return new AeronConfig(
+            channel,
+            streamId,
+            embeddedDriver,
+            fragmentLimit,
+            publishRetryCount,
+            subscriberIdleStrategyFactory,
+            aeronDirectory,
+            imageListener,
+            driverTimeoutMs
         );
     }
 
@@ -209,7 +254,8 @@ public final class AeronConfig implements TransportConfig {
             publishRetryCount,
             subscriberIdleStrategyFactory,
             aeronDirectory,
-            imageListener
+            imageListener,
+            driverTimeoutMs
         );
     }
 
@@ -225,8 +271,15 @@ public final class AeronConfig implements TransportConfig {
             image -> listener.onImageUnavailable(streamId, image.sessionId(), image.sourceIdentity()));
     }
 
-    Aeron newAeron() {
-        Aeron.Context context = new Aeron.Context();
+    /**
+     * 2026-11-30 (属主决定): 客户端错误交给调用方的处理器, 不再用 Aeron 默认处理 (驱动超时时它调用
+     * {@code Runtime.exit(-1)} 结束整个进程)。原为无参的 {@code newAeron()}, 用默认处理。
+     */
+    Aeron newAeron(@Nonnull ErrorHandler errorHandler) {
+        Aeron.Context context = new Aeron.Context().errorHandler(errorHandler);
+        if (driverTimeoutMs > 0) {
+            context.driverTimeoutMs(driverTimeoutMs);
+        }
         if (aeronDirectory != null) {
             context.aeronDirectoryName(aeronDirectory);
         }
@@ -276,7 +329,8 @@ public final class AeronConfig implements TransportConfig {
             + ", embedded=" + embeddedDriver
             + ", aeronDirectory=" + aeronDirectory
             + ", fragmentLimit=" + fragmentLimit
-            + ", publishRetryCount=" + publishRetryCount + "}";
+            + ", publishRetryCount=" + publishRetryCount
+            + ", driverTimeoutMs=" + driverTimeoutMs + "}";
     }
 
     @Override

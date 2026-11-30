@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
+import java.util.concurrent.locks.LockSupport;
 
 import static io.flatf.common.lang.Validator.nonNull;
 import static io.flatf.common.log4j2.Log4j2LoggerFactory.getLogger;
@@ -20,9 +21,18 @@ import static io.flatf.common.log4j2.Log4j2LoggerFactory.getLogger;
  */
 public final class AeronZeroCopySubscriber extends AeronComponent implements Subscriber {
 
+    private static final long RECONNECT_CHECK_NANOS = 500_000_000L;
+
     private static final Logger log = getLogger(AeronZeroCopySubscriber.class);
 
-    private final Subscription[] subscriptions;
+    /**
+     * 订阅的流
+     */
+    private final int[] streamIds;
+    /**
+     * 重连时整个替换 (2026-11-30, 原为 final), 只在接收线程上替换
+     */
+    private volatile Subscription[] subscriptions;
     private final AeronMessageView[] messageViews;
     private final IndexedMessageConsumer<AeronMessageView> consumer;
     private final IdleStrategy idleStrategy;
@@ -40,12 +50,12 @@ public final class AeronZeroCopySubscriber extends AeronComponent implements Sub
         this.consumer = consumer;
         this.fragmentLimit = cfg.getFragmentLimit();
         this.idleStrategy = cfg.newSubscriberIdleStrategy();
-        this.subscriptions = new Subscription[streamIds.length];
+        this.streamIds = streamIds.clone();
         this.messageViews = new AeronMessageView[streamIds.length];
         for (int i = 0; i < streamIds.length; i++) {
-            subscriptions[i] = cfg.addSubscription(aeron, streamIds[i]);
             messageViews[i] = new AeronMessageView();
         }
+        openResources();
         this.name = "AZSub$" + cfg.getChannel() + Arrays.toString(streamIds);
         newStartTime();
         log.info("AeronZeroCopySubscriber created -> {}", name);
@@ -64,6 +74,15 @@ public final class AeronZeroCopySubscriber extends AeronComponent implements Sub
     }
 
     @Override
+    protected void openResources() {
+        Subscription[] opened = new Subscription[streamIds.length];
+        for (int i = 0; i < streamIds.length; i++) {
+            opened[i] = cfg.addSubscription(aeron, streamIds[i]);
+        }
+        this.subscriptions = opened;
+    }
+
+    @Override
     protected boolean isTransportConnected() {
         for (Subscription subscription : subscriptions) {
             if (subscription != null && !subscription.isClosed() && subscription.isConnected()) {
@@ -77,6 +96,14 @@ public final class AeronZeroCopySubscriber extends AeronComponent implements Sub
     public void subscribe() {
         FragmentAssembler[] assemblers = buildAssemblers();
         while (isRunning.get()) {
+            // 2026-11-30: 驱动消失后客户端已被 Aeron 关闭, 接收线程不退出, 每 0.5 秒检查一次, 驱动恢复后重建订阅
+            if (isClientLost()) {
+                if (reconnectIfLost())
+                    assemblers = buildAssemblers();
+                else
+                    LockSupport.parkNanos(RECONNECT_CHECK_NANOS);
+                continue;
+            }
             int workCount = 0;
             for (int i = 0; i < subscriptions.length; i++) {
                 workCount += subscriptions[i].poll(assemblers[i], fragmentLimit);

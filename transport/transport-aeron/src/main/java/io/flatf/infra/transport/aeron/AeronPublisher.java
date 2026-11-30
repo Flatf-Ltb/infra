@@ -21,7 +21,10 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
 
     private static final Logger log = getLogger(AeronPublisher.class);
 
-    private final ExclusivePublication publication;
+    /**
+     * 重连时整个替换 (2026-11-30, 原为 final); 发送与重连在同一把锁 (本对象) 内
+     */
+    private volatile ExclusivePublication publication;
     private final BytesSerializer<T> serializer;
     private final ExpandableArrayBuffer writeBuffer = new ExpandableArrayBuffer(4096);
 
@@ -29,7 +32,7 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
         super(cfg);
         nonNull(serializer, "serializer");
         this.serializer = serializer;
-        this.publication = aeron.addExclusivePublication(cfg.getChannel().uri(), cfg.getStreamId());
+        openResources();
         this.name = "APub$" + cfg.getChannel() + "#" + cfg.getStreamId();
         newStartTime();
         log.info("AeronPublisher created -> {}", name);
@@ -43,6 +46,11 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
     @Override
     protected void closeResources() {
         CloseHelper.quietClose(publication);
+    }
+
+    @Override
+    protected void openResources() {
+        this.publication = aeron.addExclusivePublication(cfg.getChannel().uri(), cfg.getStreamId());
     }
 
     @Override
@@ -61,7 +69,7 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
     }
 
     @Override
-    public void publish(@Nonnull Integer streamId, @Nonnull T msg) throws PublishFailedException {
+    public synchronized void publish(@Nonnull Integer streamId, @Nonnull T msg) throws PublishFailedException {
         if (!Integer.valueOf(cfg.getStreamId()).equals(streamId)) {
             throw new IllegalArgumentException("AeronPublisher is bound to streamId=" + cfg.getStreamId());
         }
@@ -103,7 +111,7 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
     /**
      * 同 {@link #tryPublish(Object)}, 但本次最多尝试 {@code maxAttempts} 次 (例如可丢的行情只试 1 次)。
      */
-    public AeronOfferStatus tryPublish(@Nonnull T msg, int maxAttempts) {
+    public synchronized AeronOfferStatus tryPublish(@Nonnull T msg, int maxAttempts) {
         if (maxAttempts <= 0)
             throw new IllegalArgumentException("maxAttempts must be positive");
         if (!isRunning.get())
