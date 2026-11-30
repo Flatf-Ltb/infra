@@ -97,6 +97,15 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
      * 计数还是本地拒绝。绝不在失败时报告 {@link AeronOfferStatus#OK}。
      */
     public AeronOfferStatus tryPublish(@Nonnull T msg) {
+        return tryPublish(msg, cfg.getPublishRetryCount());
+    }
+
+    /**
+     * 同 {@link #tryPublish(Object)}, 但本次最多尝试 {@code maxAttempts} 次 (例如可丢的行情只试 1 次)。
+     */
+    public AeronOfferStatus tryPublish(@Nonnull T msg, int maxAttempts) {
+        if (maxAttempts <= 0)
+            throw new IllegalArgumentException("maxAttempts must be positive");
         if (!isRunning.get())
             return AeronOfferStatus.CLOSED;
         byte[] bytes = serializer.serialize(msg);
@@ -105,7 +114,7 @@ public final class AeronPublisher<T> extends AeronComponent implements Publisher
         writeBuffer.checkLimit(bytes.length);
         writeBuffer.putBytes(0, bytes);
         long result = Publication.CLOSED;
-        for (int attempt = 1; attempt <= cfg.getPublishRetryCount(); attempt++) {
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             result = publication.offer(writeBuffer, 0, bytes.length);
             if (result >= 0 || !isRetryable(result))
                 break;

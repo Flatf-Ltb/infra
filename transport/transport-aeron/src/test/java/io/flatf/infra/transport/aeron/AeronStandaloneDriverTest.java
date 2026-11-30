@@ -130,6 +130,8 @@ class AeronStandaloneDriverTest {
             byte[] payload = new byte[1024];
             AeronPublisher<byte[]> publisher = cfg.createPublisher(b -> b);
             assertEquals(AeronOfferStatus.NOT_CONNECTED, publisher.tryPublish(payload));
+            assertEquals(AeronOfferStatus.NOT_CONNECTED, publisher.tryPublish(payload, 1));
+            assertThrows(IllegalArgumentException.class, () -> publisher.tryPublish(payload, 0));
             // 订阅了但从不 poll: 写满一个 term 之后是背压
             try (AeronSubscriber idle = cfg.createSubscriber(new int[]{stream}, (s, b) -> {
             })) {
