@@ -1,5 +1,6 @@
 package io.flatf.infra.transport.aeron;
 
+import io.aeron.CommonContext;
 import io.aeron.archive.Archive;
 import io.aeron.archive.ArchiveThreadingMode;
 import io.aeron.archive.ArchivingMediaDriver;
@@ -148,6 +149,17 @@ public final class AeronMediaDriver implements AutoCloseable {
         log.info("AERON_DRIVER DRIVER_STARTED dir={} threadingMode={} idleMode={} archiveDir={}",
             launched.aeronDirectory(), options.threadingMode(), options.idleMode(), options.archiveDirectory());
         return launched;
+    }
+
+    /**
+     * 目录上是否有活着的驱动 (CnC 文件存在且驱动心跳未超过 Aeron 默认的驱动超时)。启动脚本据此决定是否另起驱动
+     * (PLAN_通信统一Aeron 第 5 步)。
+     */
+    public static boolean isActive(@Nonnull Path aeronDirectory) {
+        nonNull(aeronDirectory, "aeronDirectory");
+        return CommonContext.isDriverActive(aeronDirectory.toAbsolutePath().toFile(),
+            CommonContext.DRIVER_TIMEOUT_MS, message -> {
+            });
     }
 
     public String aeronDirectory() {

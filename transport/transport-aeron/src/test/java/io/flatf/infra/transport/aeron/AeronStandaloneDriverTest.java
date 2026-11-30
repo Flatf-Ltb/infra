@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,6 +63,19 @@ class AeronStandaloneDriverTest {
         try (AeronMediaDriver ignored = AeronMediaDriver.launch(options)) {
             assertThrows(AeronException.class, () -> AeronMediaDriver.launch(options).close());
         }
+    }
+
+    /**
+     * 第 5 步: 启动脚本据此决定要不要起驱动 ({@code MediaDriverLoader --if-absent=true}); 驱动正常关闭后目录不再算活着
+     */
+    @Test
+    void isActiveReportsWhetherALiveDriverOwnsTheDirectory() {
+        Path dir = temp.resolve("aeron");
+        assertFalse(AeronMediaDriver.isActive(dir));
+        try (AeronMediaDriver ignored = AeronMediaDriver.launch(AeronMediaDriver.Options.of(dir))) {
+            assertTrue(AeronMediaDriver.isActive(dir));
+        }
+        assertFalse(AeronMediaDriver.isActive(dir));
     }
 
     /**
