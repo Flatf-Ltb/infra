@@ -1,6 +1,6 @@
 # Infra
 Created: 2020-01-03 15:50 (JST)
-Last updated: 2026-11-25 10:06 (JST)
+Last updated: 2026-12-23 14:45 (JST)
 
 `infra` is the shared infrastructure library repository for the Flatf workspace. It contains
 persistence, serialization, transport, and integration helper modules used by trading services,
@@ -22,7 +22,8 @@ The root `pom.xml` currently aggregates these modules:
 - `serialization`
 - `transport`
 
-`actors` exists in the source tree, but it is not currently included in the root Maven reactor.
+`actors` (never part of the root Maven reactor) was moved to the workspace-root `legacy/repos/infra/actors/` on
+2026-12-23; its history stays in this repository's Git log under `actors/`.
 
 ## Module Summary
 
@@ -54,8 +55,8 @@ The root `pom.xml` currently aggregates these modules:
 - `transport-netty`: Netty transport support.
 - `transport-rabbitmq`: RabbitMQ transport support.
 - `transport-rsocket`: RSocket transport support.
-- `transport-socket`: socket transport support. The directory exists but is not listed in
-  `transport/pom.xml`, so it is not built.
+- `transport-socket` (OpenHFT socket test and benchmark code, never listed in `transport/pom.xml`) was moved to the
+  workspace-root `legacy/repos/infra/transport/transport-socket/` on 2026-12-23.
 - `transport-ws`: WebSocket transport support.
 - `transport-zmq`: ZeroMQ transport support.
 
