@@ -77,8 +77,11 @@ public class MediaDriverLoader {
         options = options.withThreadingMode(threading).withIdleMode(idle).withArchiveId(archiveId);
         if (archiveDir != null)
             options = options.withArchive(archiveDir);
-        try (AeronMediaDriver ignored = AeronMediaDriver.launch(options)) {
-            new ShutdownSignalBarrier().await();
+        // barrier 也要 close: Agrona 2.x 的关闭钩子等它 close 后才放行, 不 close 时 System.exit 永远卡住
+        // (2026-12-28 启动器经 agent 停止驱动时实测); 资源按反序关闭, 先关驱动再放行钩子
+        try (ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
+             AeronMediaDriver ignored = AeronMediaDriver.launch(options)) {
+            barrier.await();
         }
     }
 }
